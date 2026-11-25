@@ -136,7 +136,7 @@ body>*{position:relative;z-index:1}
     <div class="locked-badge hidden" id="finalLocked">Locked</div>
   </div>
 </div>
-<div class="foot">Keep this page open. Tap when armed. &middot; buzzer v2026.10.13</div>
+<div class="foot">Keep this page open. Tap when armed. &middot; buzzer v2026.11.25</div>
 
 <script>
 const params=new URLSearchParams(location.search);
@@ -430,11 +430,34 @@ else{
   window.addEventListener('pageshow',onReturn);
   window.addEventListener('focus',onReturn);
   // light heartbeat while the page is visible, so the host knows this phone is still here
-  setInterval(()=>{if(document.visibilityState==='visible'&&conn&&conn.open&&!replaced){try{conn.send({type:'ping',team:myTeam});}catch(e){}}},10000);
+  setInterval(()=>{
+    if(document.visibilityState!=='visible'||replaced)return;
+    if(conn&&conn.open){try{conn.send({type:'ping',team:myTeam});}catch(e){}}
+    else if(connected)connectionLost('Reconnecting...'); // link died without a close event: don't keep showing "Connected"
+  },10000);
+  // Every tap that talks to the host goes through here. A silently dead link now
+  // shows "Reconnecting..." and reloads (the host resends this team's state)
+  // instead of the tap doing nothing.
+  function sendToHost(msg){
+    if(replaced)return false;
+    if(!conn||!conn.open||peer.destroyed){connectionLost('Not connected - reconnecting...');return false;}
+    try{conn.send(msg);return true;}catch(e){connectionLost('Not connected - reconnecting...');return false;}
+  }
+  let finalConfirmTimer=null;
+  function expectFinalConfirm(field){
+    clearTimeout(finalConfirmTimer);
+    finalConfirmTimer=setTimeout(()=>{
+      if(lastFinalState[field]||finalSubmit.classList.contains('hidden'))return;
+      finalSubmit.disabled=false;
+      finalCopy.textContent='Not confirmed by the host yet - tap again.';
+      vibrate([20,40,20]);
+      checkLink();
+    },4000);
+  }
   window.__buzzerDebug={peer:()=>peer,conn:()=>conn,checkLink,state:()=>({connected,lastHeard,needsCheck,checking,replaced})};
   buzzBtn.addEventListener('click',()=>{
-    if(buzzBtn.classList.contains('armed') && conn && conn.open){
-      conn.send({type:'buzz',team:myTeam});
+    if(buzzBtn.classList.contains('armed')){
+      if(!sendToHost({type:'buzz',team:myTeam}))return;
       buzzBtn.classList.add('flash');
       setTimeout(()=>buzzBtn.classList.remove('flash'),350);
       vibrate(50);
@@ -446,14 +469,14 @@ else{
     }
   });
   function submitFinal(){
-    if(!conn||!conn.open)return;
     const phase=lastFinalState.phase;
     if(phase==='final-wager'){
       const max=Number(lastFinalState.maxWager||0);
       const value=Math.max(0,Math.min(parseInt(finalInput.value,10)||0,max));
-      conn.send({type:'finalWager',team:myTeam,value});
+      if(!sendToHost({type:'finalWager',team:myTeam,value}))return;
       finalSubmit.disabled=true;
       finalCopy.textContent='Wager sent. Waiting for the host...';
+      expectFinalConfirm('wagerLocked');
     } else if(phase==='final-answer'){
       const value=finalInput.value.trim();
       if(!value){
@@ -461,9 +484,10 @@ else{
         vibrate([20,40,20]);
         return;
       }
-      conn.send({type:'finalAnswer',team:myTeam,value});
+      if(!sendToHost({type:'finalAnswer',team:myTeam,value}))return;
       finalSubmit.disabled=true;
       finalCopy.textContent='Answer sent. Waiting for the host...';
+      expectFinalConfirm('answerSubmitted');
     }
     finalInput.blur();resetScroll();
   }
@@ -477,9 +501,8 @@ else{
   });
   choicePanel.querySelectorAll('[data-choice]').forEach(btn=>{
     btn.addEventListener('click',()=>{
-      if(!conn||!conn.open)return;
       const choice=Number(btn.dataset.choice);
-      conn.send({type:'choice',team:myTeam,choice});
+      if(!sendToHost({type:'choice',team:myTeam,choice}))return;
       choicePanel.querySelectorAll('button').forEach(b=>b.disabled=true);
       phaseEl.textContent='ANSWER SUBMITTED - wait for host';
       vibrate(35);
@@ -490,10 +513,8 @@ else{
   typeInput.addEventListener('blur',resetScroll);
   function submitTyped(){
     if(!typeInput.value.trim()){typeInput.focus();vibrate([20,40,20]);return;}
-    if(conn&&conn.open){
-      lastState.typedAnswer=typeInput.value;
-      try{conn.send({type:'typedSubmit',team:myTeam,text:typeInput.value});}catch(err){}
-    }
+    lastState.typedAnswer=typeInput.value;
+    if(!sendToHost({type:'typedSubmit',team:myTeam,text:typeInput.value}))return;
     phaseEl.textContent='ANSWER SUBMITTED - wait for host';
     typeSubmit.disabled=true;typeSubmit.textContent='Sending...';
     typeInput.blur();resetScroll();

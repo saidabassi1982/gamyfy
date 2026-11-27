@@ -80,7 +80,7 @@ body{padding:10px 16px;gap:8px}
   <button class="fast-submit" id="fastSubmit">Submit Answer</button>
   <div class="fast-note" id="fastNote"></div>
 </div>
-<div class="foot">Keep this page open. Buzzers go live automatically each round. If a call or lock interrupts the page, reopen this same link and it will rejoin the room. &middot; buzzer v2026.11.27</div>
+<div class="foot">Keep this page open. Buzzers go live automatically each round. If a call or lock interrupts the page, reopen this same link and it will rejoin the room. &middot; buzzer v2026.11.28</div>
 
 <script>
 const params = new URLSearchParams(location.search);
@@ -138,10 +138,19 @@ function reconnectIfNeeded() {
     startConnect();
   }
 }
+let pendingBuzz = false, buzzTimer = null;
+function pushBuzz() {
+  if (pendingBuzz && channelOpen()) { try { conn.send({ type: 'buzz', team: myTeam }); } catch (err) {} }
+}
 function applyState(state) {
   // Always remember the newest state, even while an answer box is showing,
   // so clearing the box never falls back to a stale "You buzzed in!" screen.
   lastState = Object.assign(lastState, state);
+  // A tap is settled once the game has a buzz winner or the buzzers are off.
+  if (pendingBuzz) {
+    if ((lastState.winnerIdx !== null && lastState.winnerIdx !== undefined) || !lastState.armed) pendingBuzz = false;
+    else pushBuzz();
+  }
   if (activePrompt) return;
   const winnerIdx = lastState.winnerIdx;
   let mode = 'disarmed';
@@ -340,6 +349,7 @@ function startConnect() {
     myConn.on('data', data => {
       if (!current()) return;
       if (!data || typeof data !== 'object') return;
+      if (data.type === 'ack') lastAck = Date.now();
       if (data.type === 'state') applyState(data);
       if (data.type === 'fast-money-prompt') showFastPrompt(data);
       if (data.type === 'fast-money-clear') clearFastPrompt();
@@ -376,10 +386,49 @@ requestWakeLock();
 // A link can die without a close event (Wi-Fi blip, screen lock): the badge kept
 // saying Connected and taps did nothing. Check the real connection state, and
 // rejoin the room (the host resends this team's state) instead of failing silently.
+let lastAck = 0;
+// The data channel itself must be open: right after a screen unlock the link can
+// report Connected while the channel is still reopening, and a send then is lost.
+function channelOpen() {
+  return !!(conn && conn.open && conn.dataChannel && conn.dataChannel.readyState === 'open');
+}
+// Send as soon as the channel is open (it usually reopens within a second),
+// instead of dropping the message. Gives up after 4 seconds and rejoins.
+function sendWhenOpen(msg, onSent) {
+  const t0 = Date.now();
+  const attempt = () => {
+    if (channelOpen()) { try { conn.send(msg); if (onSent) onSent(); return; } catch (err) {} }
+    if (Date.now() - t0 > 4000) { relink('Not connected - reconnecting...'); return; }
+    setTimeout(attempt, 100);
+  };
+  attempt();
+}
+// Back from a lock screen or another app: ask the game screen if it still hears
+// this phone (every game version answers "hello" with "ack" and resends the
+// current state). No answer within 3 seconds: rejoin the room.
+let verifyTimer = null, lastVerify = 0;
+function verifyLink() {
+  if (document.hidden || !activeRoom) return;
+  // Unlocking fires several of these events at once: check once.
+  if (Date.now() - lastVerify < 2000) return;
+  lastVerify = Date.now();
+  if (!linkAlive()) { relink(); return; }
+  const asked = Date.now();
+  sendWhenOpen({ type: 'hello', team: myTeam });
+  clearTimeout(verifyTimer);
+  verifyTimer = setTimeout(() => { if (lastAck < asked && !document.hidden) relink(); }, 3000);
+}
 function linkAlive() {
   if (!conn || !conn.open || !peer || peer.destroyed) return false;
+  if (conn.dataChannel && /clos/.test(conn.dataChannel.readyState)) return false;
   const st = conn.peerConnection && conn.peerConnection.iceConnectionState;
-  return !(st === 'disconnected' || st === 'failed' || st === 'closed');
+  // "disconnected" is often a blip (right after a screen unlock the link reports it
+  // while messages still flow): only failed/closed links are dead.
+  return !(st === 'failed' || st === 'closed');
+}
+// For the background check: a link stuck in "disconnected" for 8 seconds is dead too.
+function linkHealthy() {
+  return linkAlive() && conn.peerConnection.iceConnectionState !== 'disconnected';
 }
 function relink(message) {
   setStatus(message || 'Reconnecting...', 'connecting');
@@ -396,22 +445,35 @@ function relink(message) {
 let deadChecks = 0;
 setInterval(() => {
   if (document.hidden || !statusEl.classList.contains('connected')) { deadChecks = 0; return; }
-  deadChecks = linkAlive() ? 0 : deadChecks + 1;
+  deadChecks = linkHealthy() ? 0 : deadChecks + 1;
   if (deadChecks >= 2) { deadChecks = 0; relink(); }
 }, 4000);
 // Tell the host right away when this page closes, instead of leaving the team
 // looking "connected" until the network times out.
 window.addEventListener('pagehide', () => { try { conn && conn.close(); } catch (err) {} });
 document.addEventListener('visibilitychange', reconnectIfNeeded);
+document.addEventListener('visibilitychange', verifyLink);
+document.addEventListener('resume', verifyLink);
+window.addEventListener('focus', verifyLink);
 window.addEventListener('online', reconnectIfNeeded);
 window.addEventListener('pageshow', reconnectIfNeeded);
 document.addEventListener('pointerdown', requestWakeLock, { once: false });
 
 buzzBtn.addEventListener('click', () => {
   requestWakeLock();
-  if (buzzBtn.classList.contains('armed') && !linkAlive()) { relink('Not connected - reconnecting...'); return; }
-  if (buzzBtn.classList.contains('armed') && conn && conn.open) {
-    conn.send({ type: 'buzz', team: myTeam });
+  if (buzzBtn.classList.contains('armed')) {
+    // A tap is never thrown away: it is resent until the game confirms it (the
+    // game ignores repeats), also right after any reconnect (see applyState).
+    pendingBuzz = true;
+    pushBuzz();
+    let tries = 0;
+    clearInterval(buzzTimer);
+    buzzTimer = setInterval(() => {
+      if (!pendingBuzz) { clearInterval(buzzTimer); return; }
+      if (++tries === 4) { lastVerify = 0; verifyLink(); }
+      if (tries > 12) { clearInterval(buzzTimer); pendingBuzz = false; return; }
+      pushBuzz();
+    }, 600);
     buzzBtn.classList.add('flash');
     setTimeout(() => buzzBtn.classList.remove('flash'), 350);
     vibrate(50);
@@ -437,7 +499,7 @@ function submitFastAnswer() {
     return;
   }
   if (activePrompt.mode === 'game-answer') {
-    conn.send({
+    sendWhenOpen({
       type: 'game-answer',
       team: myTeam,
       answer
@@ -450,7 +512,7 @@ function submitFastAnswer() {
     setTimeout(() => clearFastPrompt('Answer sent. Watch the board.'), 260);
     return;
   } else {
-    conn.send({
+    sendWhenOpen({
       type: 'fast-money-answer',
       team: myTeam,
       player: activePrompt.player,

@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b0c28">
+<title>Host Remote</title>
+<script src="assets/vendor/peerjs.min.js"></script>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: #070a1f; color: #f2f4ff; font-family: -apple-system, Segoe UI, Arial, sans-serif; }
+  body { padding: 10px 12px 90px; max-width: 560px; margin: 0 auto; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .brand { font-weight: 900; letter-spacing: 2px; color: #ffd36e; font-size: 13px; }
+  .status { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #2a2e4a; }
+  .status.connected { background: #14532d; color: #bbf7d0; }
+  .status.connecting { background: #713f12; color: #fde68a; }
+  .status.error { background: #7f1d1d; color: #fecaca; }
+  .board { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; align-items: stretch; margin-bottom: 8px; }
+  .team { border-radius: 12px; padding: 8px; background: #12163a; border: 2px solid var(--c, #3b82f6); text-align: center; }
+  .team.ctrl { box-shadow: 0 0 0 3px #ffd36e inset; }
+  .team b { display: block; font-size: 26px; }
+  .team small { display: block; font-size: 11px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mid { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 0 6px; font-size: 11px; color: #cfd6ff; }
+  .mid .pot { font-size: 22px; font-weight: 900; color: #ffd36e; }
+  .x { color: #ef4444; font-weight: 900; letter-spacing: 2px; }
+  .q { background: #10153b; border: 1px solid #2c3470; border-radius: 12px; padding: 10px 12px; font-weight: 800; font-size: 15px; margin-bottom: 8px; }
+  .q small { display: block; color: #ffd36e; font-size: 11px; letter-spacing: 1.5px; margin-bottom: 4px; }
+  .answers { display: grid; gap: 6px; margin-bottom: 10px; }
+  .ans { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; padding: 12px; border-radius: 10px; border: 0; text-align: left;
+    background: linear-gradient(180deg, #2457d6, #1336a8); color: #fff; font-weight: 800; font-size: 15px; }
+  .ans .n { width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,.3); display: grid; place-items: center; font-size: 13px; }
+  .ans .p { background: #ffd36e; color: #1a1033; border-radius: 6px; padding: 3px 8px; font-weight: 900; }
+  .ans.r { background: #1c2140; color: #8f97c7; }
+  .ans.r .p { background: #3a3f63; color: #c9cde8; }
+  .ans.r .n::after { content: '✓'; }
+  .ans.r .n { color: #4ade80; font-size: 0; }
+  .ans.r .n::after { font-size: 14px; }
+  .typer { display: flex; gap: 6px; margin-bottom: 10px; }
+  .typer input { flex: 1; min-width: 0; padding: 12px; border-radius: 10px; border: 1px solid #39407a; background: #0d1130; color: #fff; font-size: 16px; }
+  .typer button, .grid button, .prompt button { border: 0; border-radius: 10px; font-weight: 900; font-size: 14px; color: #fff; padding: 12px; }
+  .typer button { background: #ffb21e; color: #1a1033; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .grid button { background: #232a5c; min-height: 54px; }
+  .grid .strike { background: #b91c1c; }
+  .grid .next { background: #1d4ed8; }
+  .grid .final { background: #b7791f; }
+  .prompt { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #141a48; border-top: 2px solid #ffd36e;
+    box-shadow: 0 -10px 30px rgba(0,0,0,.5); display: none; max-height: 55vh; overflow: auto; }
+  .prompt.on { display: block; }
+  .prompt h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 1.5px; color: #ffd36e; }
+  .prompt .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .prompt button { background: #2d3780; }
+  .prompt button:first-child { background: #16a34a; }
+  .fm { display: none; background: #2a1d05; border: 1px solid #b7791f; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+  .fm.on { display: block; }
+  .fm .t { float: right; font-size: 22px; font-weight: 900; color: #ffd36e; }
+  .muted { color: #8f97c7; font-size: 12px; text-align: center; margin: 14px 0; }
+  .hidden { display: none !important; }
+  button:active { transform: scale(.97); filter: brightness(1.15); }
+</style>
+</head>
+<body>
+  <div class="top"><div class="brand">HOST REMOTE · <span id="room">----</span></div><div class="status" id="status">Starting...</div></div>
+  <div class="board">
+    <div class="team" id="t0"><small>Team 1</small><b>0</b></div>
+    <div class="mid"><span id="round">Round -</span><span class="pot" id="pot">0</span><span class="x" id="strikes"></span></div>
+    <div class="team" id="t1"><small>Team 2</small><b>0</b></div>
+  </div>
+  <div class="fm" id="fm"><span class="t" id="fmTimer"></span><small style="color:#ffd36e;letter-spacing:1.5px;font-size:11px">FAST MONEY</small><div id="fmQ" style="font-weight:800;margin-top:4px"></div></div>
+  <div class="q" id="q"><small>QUESTION · only you can see the answers</small><span id="qText">Waiting for the game...</span></div>
+  <div class="answers" id="answers"></div>
+  <div class="typer"><input id="answerIn" placeholder="Type what they said" autocomplete="off" autocapitalize="off" enterkeyhint="send"><button id="answerBtn">Submit</button></div>
+  <div class="grid">
+    <button class="strike" data-btn="strike">✕ STRIKE</button>
+    <button class="next" data-btn="next">▶ NEXT ROUND</button>
+    <button data-btn="undo">↶ UNDO</button>
+    <button data-btn="buzzers">🔔 BUZZERS</button>
+    <button data-btn="timer">⏱ CLOCK</button>
+    <button class="final" data-btn="final">🏆 FINAL</button>
+  </div>
+  <p class="muted">Tap an answer to reveal it on the TV. Keep this page open; it reconnects by itself.</p>
+  <div class="prompt" id="prompt"><h3 id="promptTitle">ON THE TV</h3><div class="btns" id="promptBtns"></div></div>
+<script>
+const qs = new URLSearchParams(location.search);
+const room = (qs.get('room') || '').toUpperCase();
+const key = qs.get('key') || '';
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+$('room').textContent = room || '----';
+function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = 'status ' + (cls || ''); }
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let peer = null, conn = null, gen = 0, retries = 0, retryTimer = null, lastState = null, lastAck = 0;
+const RTC = { iceServers: [
+  { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'turn:global.relay.metered.ca:80', username: 'ba88079176616565ef57f408', credential: '2sorAbF4hI8eMjGO' },
+  { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username: 'ba88079176616565ef57f408', credential: '2sorAbF4hI8eMjGO' },
+  { urls: 'turn:global.relay.metered.ca:443', username: 'ba88079176616565ef57f408', credential: '2sorAbF4hI8eMjGO' },
+  { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: 'ba88079176616565ef57f408', credential: '2sorAbF4hI8eMjGO' }
+] };
+function open_() { return !!(conn && conn.open && conn.dataChannel && conn.dataChannel.readyState === 'open'); }
+function send(msg) { if (open_()) { try { conn.send(msg); return true; } catch (_) {} } setStatus('Not connected - retrying', 'connecting'); relink(); return false; }
+function scheduleReconnect() {
+  if (retryTimer) return;
+  retries++;
+  retryTimer = setTimeout(() => { retryTimer = null; connect(); }, Math.min(1000 * Math.pow(1.5, retries - 1), 6000));
+}
+function relink() { clearTimeout(retryTimer); retryTimer = null; retries = 0; connect(); }
+function connect() {
+  if (!room || !key) { setStatus('Open the link from the game\'s QR code', 'error'); return; }
+  if (typeof Peer === 'undefined') { setStatus('No internet', 'error'); return; }
+  const my = ++gen; const current = () => my === gen;
+  setStatus(retries ? 'Reconnecting (' + retries + ')...' : 'Connecting...', 'connecting');
+  try { peer && peer.destroy(); } catch (_) {}
+  peer = new Peer({ debug: 0, config: RTC }); conn = null;
+  const timer = setTimeout(() => { if (current() && !open_()) scheduleReconnect(); }, 8000);
+  peer.on('open', () => {
+    if (!current()) return;
+    const c = peer.connect('feud-' + room, { reliable: true }); conn = c;
+    c.on('open', () => { if (!current()) return; clearTimeout(timer); retries = 0; c.send({ type: 'host-hello', key }); });
+    c.on('data', d => {
+      if (!current() || !d || typeof d !== 'object') return;
+      if (d.type === 'host-ack') { lastAck = Date.now(); setStatus('Connected', 'connected'); }
+      if (d.type === 'host-denied') { setStatus('This link is for another game - rescan the QR', 'error'); gen++; }
+      if (d.type === 'host-state') { lastAck = Date.now(); setStatus('Connected', 'connected'); render(d); }
+    });
+    c.on('close', () => { if (current()) { setStatus('Reconnecting...', 'connecting'); scheduleReconnect(); } });
+    c.on('error', () => { if (current()) scheduleReconnect(); });
+  });
+  peer.on('disconnected', () => { if (current()) { try { peer.reconnect(); } catch (_) {} } });
+  peer.on('error', e => {
+    if (!current()) return;
+    const t = e && e.type;
+    if (open_() && ['server-error', 'socket-error', 'socket-closed', 'network', 'disconnected'].includes(t)) return;
+    setStatus(t === 'peer-unavailable' ? 'Waiting for the game screen...' : 'Connection problem - retrying', 'connecting');
+    scheduleReconnect();
+  });
+}
+function verify() {
+  if (document.hidden) return;
+  if (!open_()) { relink(); return; }
+  const asked = Date.now(); send({ type: 'host-hello', key });
+  setTimeout(() => { if (lastAck < asked && !document.hidden) relink(); }, 3000);
+}
+document.addEventListener('visibilitychange', verify);
+window.addEventListener('focus', verify);
+window.addEventListener('online', relink);
+let wake = null;
+async function keepAwake() { try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (_) {} }
+document.addEventListener('pointerdown', keepAwake);
+
+function cmd(c, extra) { if (navigator.vibrate) navigator.vibrate(15); send(Object.assign({ type: 'host-cmd', cmd: c }, extra || {})); }
+document.querySelectorAll('[data-btn]').forEach(b => b.addEventListener('click', () => cmd('btn', { id: b.dataset.btn })));
+function submitAnswer() { const v = $('answerIn').value.trim(); if (!v) return; cmd('answer', { value: v }); $('answerIn').value = ''; }
+$('answerBtn').addEventListener('click', submitAnswer);
+$('answerIn').addEventListener('keydown', e => { if (e.key === 'Enter') submitAnswer(); });
+
+function render(s) {
+  lastState = s;
+  (s.teams || []).forEach((t, i) => {
+    const el = $('t' + i); if (!el) return;
+    el.style.setProperty('--c', t.color || (i ? '#ef4444' : '#3b82f6'));
+    el.classList.toggle('ctrl', s.control === i);
+    el.innerHTML = '<small>' + esc(t.name) + (s.control === i ? ' · PLAYING' : '') + '</small><b>' + (t.score | 0) + '</b>';
+  });
+  $('round').textContent = s.screen === 'play' ? 'Round ' + s.round + ' / ' + s.total + (s.mult > 1 ? ' · x' + s.mult : '') : 'Setup';
+  $('pot').textContent = s.pot | 0;
+  $('strikes').textContent = '✕'.repeat(s.strikes || 0);
+  const fm = s.fm;
+  $('fm').classList.toggle('on', !!fm);
+  if (fm) { $('fmTimer').textContent = fm.phase === 'play' ? fm.timer : ''; $('fmQ').textContent = fm.label + (fm.question ? ' — ' + fm.question : ''); }
+  $('qText').textContent = s.q || (s.screen === 'play' ? '' : 'Start the game on the TV');
+  const list = $('answers');
+  list.innerHTML = (s.answers || []).map((a, i) => '<button class="ans' + (a.r ? ' r' : '') + '" data-i="' + i + '"><span class="n">' + (i + 1) + '</span><span>' + esc(a.t) + '</span><span class="p">' + a.p + '</span></button>').join('');
+  list.querySelectorAll('.ans').forEach(b => b.addEventListener('click', () => { if (!b.classList.contains('r')) cmd('reveal', { i: +b.dataset.i }); }));
+  const p = s.prompt;
+  $('prompt').classList.toggle('on', !!(p && p.buttons && p.buttons.length));
+  if (p) {
+    $('promptTitle').textContent = p.title || 'ON THE TV';
+    $('promptBtns').innerHTML = p.buttons.map(b => '<button data-id="' + esc(b.id) + '">' + esc(b.label) + '</button>').join('');
+    $('promptBtns').querySelectorAll('button').forEach(b => b.addEventListener('click', () => cmd('prompt', { id: b.dataset.id })));
+  }
+}
+connect();
+</script>
+</body>
+</html>

@@ -80,7 +80,7 @@ body{padding:10px 16px;gap:8px}
   <button class="fast-submit" id="fastSubmit">Submit Answer</button>
   <div class="fast-note" id="fastNote"></div>
 </div>
-<div class="foot">Keep this page open. Buzzers go live automatically each round. If a call or lock interrupts the page, reopen this same link and it will rejoin the room. &middot; buzzer v2026.12.01</div>
+<div class="foot">Keep this page open. Buzzers go live automatically each round. If a call or lock interrupts the page, reopen this same link and it will rejoin the room. &middot; buzzer v2026.12.01b</div>
 
 <script>
 const params = new URLSearchParams(location.search);
@@ -112,6 +112,10 @@ const fastNote = document.getElementById('fastNote');
 let lastArmed = false;
 let lastState = { armed: false, winnerIdx: null, teams: [] };
 let activePrompt = null;
+// This buzz cycle: the answer box has been shown and closed (and whether this
+// phone sent the answer). Until the buzz resets, the phone must not go back to
+// "You buzzed in! / Answer now" while the board checks it or the other family answers.
+let buzzPromptDone = false, buzzSubmitted = false;
 
 function setStatus(msg, kind) {
   statusEl.textContent = msg;
@@ -151,13 +155,18 @@ function applyState(state) {
     if ((lastState.winnerIdx !== null && lastState.winnerIdx !== undefined) || !lastState.armed) pendingBuzz = false;
     else pushBuzz();
   }
-  if (activePrompt) return;
   const winnerIdx = lastState.winnerIdx;
+  if (winnerIdx === null || winnerIdx === undefined) { buzzPromptDone = false; buzzSubmitted = false; }
+  if (activePrompt) return;
   let mode = 'disarmed';
   let label = 'Waiting...';
   let phase = 'Waiting for the next live buzzer';
 
-  if (winnerIdx === myTeam) {
+  if (buzzPromptDone && winnerIdx !== null && winnerIdx !== undefined) {
+    mode = winnerIdx === myTeam ? 'you' : 'other';
+    label = buzzSubmitted ? 'Sent ✓' : 'Waiting...';
+    phase = 'Watch the board';
+  } else if (winnerIdx === myTeam) {
     mode = 'you';
     label = 'You buzzed in!';
     phase = 'Answer now';
@@ -221,6 +230,7 @@ function showAnswerPrompt(data) {
 }
 
 function clearFastPrompt(message) {
+  if (activePrompt && activePrompt.mode === 'game-answer') buzzPromptDone = true;
   activePrompt = null;
   fastCard.classList.remove('active');
   buzzBtn.style.display = '';
@@ -511,6 +521,7 @@ function submitFastAnswer() {
     });
     fastAnswer.disabled = true;
     fastSubmit.disabled = true;
+    buzzSubmitted = true;
     fastSubmit.textContent = 'Submitted';
     fastNote.textContent = 'Answer sent. Watch the game board.';
     vibrate(40);

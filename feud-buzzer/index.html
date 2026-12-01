@@ -80,7 +80,7 @@ body{padding:10px 16px;gap:8px}
   <button class="fast-submit" id="fastSubmit">Submit Answer</button>
   <div class="fast-note" id="fastNote"></div>
 </div>
-<div class="foot">Keep this page open. Buzzers go live automatically each round. If a call or lock interrupts the page, reopen this same link and it will rejoin the room. &middot; buzzer v2026.11.28</div>
+<div class="foot">Keep this page open. Buzzers go live automatically each round. If a call or lock interrupts the page, reopen this same link and it will rejoin the room. &middot; buzzer v2026.12.01</div>
 
 <script>
 const params = new URLSearchParams(location.search);
@@ -225,8 +225,13 @@ function clearFastPrompt(message) {
   fastCard.classList.remove('active');
   buzzBtn.style.display = '';
   fastNote.textContent = '';
-  phaseEl.textContent = message || 'Waiting for the next live buzzer';
   applyState(lastState);
+  // Keep the note ("Answer sent", "Pass this phone to Player 2") until the game moves on:
+  // the next state from the game replaces it.
+  if (message) {
+    phaseEl.textContent = message;
+    if (buzzBtn.disabled) buzzBtn.textContent = /sent/i.test(message) ? 'Sent ✓' : 'Waiting...';
+  }
 }
 
 function promptRoom() {
@@ -352,9 +357,9 @@ function startConnect() {
       if (data.type === 'ack') lastAck = Date.now();
       if (data.type === 'state') applyState(data);
       if (data.type === 'fast-money-prompt') showFastPrompt(data);
-      if (data.type === 'fast-money-clear') clearFastPrompt();
+      if (data.type === 'fast-money-clear') clearFastPrompt(data.note);
       if (data.type === 'answer-prompt') showAnswerPrompt(data);
-      if (data.type === 'answer-clear') clearFastPrompt();
+      if (data.type === 'answer-clear') clearFastPrompt(data.note);
     });
     myConn.on('close', lost);
     myConn.on('error', lost);
